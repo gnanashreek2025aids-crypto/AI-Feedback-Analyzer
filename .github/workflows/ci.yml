@@ -1,0 +1,82 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    name: Test, Audit, Check & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Backend dependencies
+        working-directory: Backend
+        run: npm install
+
+      - name: Install Frontend dependencies
+        working-directory: Frontend
+        run: npm install
+
+      - name: Check Backend code syntax
+        working-directory: Backend
+        run: npm run check
+
+      - name: Audit Backend production dependencies
+        working-directory: Backend
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Audit Frontend production dependencies
+        working-directory: Frontend
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Run Backend Jest & Supertest suite
+        working-directory: Backend
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci_test_jwt_secret_key
+        run: npm test
+
+      - name: Build React Frontend
+        working-directory: Frontend
+        run: npm run build
+
+  deploy-production:
+    name: Deploy to Vercel & Render
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy Frontend to Vercel
+        if: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          npm install -g vercel
+          vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+          vercel build --prod --token="$VERCEL_TOKEN"
+          vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+
+      - name: Trigger Render Backend Deploy Hook
+        if: ${{ secrets.RENDER_DEPLOY_HOOK_URL != '' }}
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+
